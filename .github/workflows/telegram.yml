@@ -1,0 +1,77 @@
+
+name: RADIKA1FA Telegram Notify
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Test Telegram and Twitch
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 -u - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.parse
+          import urllib.error
+
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          channel = "@radika1fa"
+
+          if not token:
+              raise SystemExit("Telegram token is missing")
+
+          def telegram(method, params=None):
+              url = "https://api.telegram.org/bot" + token + "/" + method
+              body = urllib.parse.urlencode(params or {}).encode()
+              try:
+                  with urllib.request.urlopen(url, data=body, timeout=30) as r:
+                      result = json.load(r)
+              except urllib.error.HTTPError as e:
+                  raise SystemExit("Telegram HTTP error: " + str(e.code))
+              except Exception as e:
+                  raise SystemExit("Connection error: " + type(e).__name__)
+
+              if not result.get("ok"):
+                  raise SystemExit("Telegram API rejected request")
+
+              return result["result"]
+
+          bot = telegram("getMe")
+          print("Telegram bot: @" + bot["username"])
+
+          chat = telegram("getChat", {"chat_id": channel})
+          print("Channel:", chat["title"])
+
+          member = telegram("getChatMember", {
+              "chat_id": channel,
+              "user_id": bot["id"]
+          })
+
+          print("Bot status:", member["status"])
+          print("Can publish:", member.get("can_post_messages", False))
+
+          if member["status"] != "administrator":
+              raise SystemExit("Bot must be an administrator")
+
+          if not member.get("can_post_messages", False):
+              raise SystemExit("Bot cannot publish messages")
+
+          print("Telegram API: OK")
+
+          with urllib.request.urlopen(
+              "https://decapi.me/twitch/uptime/radika1fa",
+              timeout=30
+          ) as r:
+              print("Twitch status:", r.read().decode().strip())
+
+          print("TEST COMPLETE. No posts published.")
+          PY
