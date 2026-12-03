@@ -1,4 +1,3 @@
-
 name: RADIKA1FA Telegram Notify
 
 on:
@@ -40,6 +39,7 @@ jobs:
           TWITCH = "https://www.twitch.tv/radika1fa"
           STATE = Path("telegram_state.json")
           PHOTO = Path("stream.jpg")
+          END_PHOTO = Path("stream_end.jpg")
 
           state = {
               "live": False,
@@ -51,9 +51,7 @@ jobs:
               state.update(json.loads(STATE.read_text()))
 
           def save():
-              STATE.write_text(
-                  json.dumps(state, indent=2)
-              )
+              STATE.write_text(json.dumps(state, indent=2))
 
           def telegram(method, data, files=None):
               try:
@@ -131,6 +129,7 @@ jobs:
                   state["live"] = True
                   state["message_id"] = msg["message_id"]
                   print("Stream announcement published")
+
               else:
                   print("Already announced. No duplicate.")
 
@@ -138,26 +137,38 @@ jobs:
               state["offline_checks"] += 1
 
               if state["offline_checks"] >= 2:
-                  telegram(
-                      "editMessageCaption",
-                      {
-                          "chat_id": CHANNEL,
-                          "message_id": state["message_id"],
-                          "caption": (
-                              "<b>⚫ Стрим завершён!</b>\n\n"
-                              "Спасибо, что были со мной 💜"
-                          ),
-                          "parse_mode": "HTML",
-                          "reply_markup": keyboard(
-                              "Смотреть Twitch"
-                          )
-                      }
-                  )
+
+                  if not END_PHOTO.exists():
+                      raise SystemExit("Missing stream_end.jpg")
+
+                  with END_PHOTO.open("rb") as photo:
+                      telegram(
+                          "editMessageMedia",
+                          {
+                              "chat_id": CHANNEL,
+                              "message_id": state["message_id"],
+                              "media": json.dumps({
+                                  "type": "photo",
+                                  "media": "attach://photo",
+                                  "caption": (
+                                      "<b>⚫ Стрим завершён!</b>\n\n"
+                                      "Спасибо, что были со мной 💜"
+                                  ),
+                                  "parse_mode": "HTML"
+                              }, ensure_ascii=False),
+                              "reply_markup": keyboard(
+                                  "💜 Смотреть Twitch"
+                              )
+                          },
+                          {"photo": photo}
+                      )
 
                   state["live"] = False
                   state["message_id"] = None
                   state["offline_checks"] = 0
-                  print("Stream finished. Post updated.")
+
+                  print("Stream finished. Photo and text updated.")
+
               else:
                   print("Waiting for offline confirmation")
 
