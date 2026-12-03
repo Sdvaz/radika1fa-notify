@@ -2,76 +2,180 @@
 name: RADIKA1FA Telegram Notify
 
 on:
+  schedule:
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: radika1fa-telegram
+  cancel-in-progress: false
 
 jobs:
-  check:
+  notify:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Test Telegram and Twitch
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Check Twitch and notify Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           python3 -u - <<'PY'
           import os
+          import re
           import json
-          import urllib.request
-          import urllib.parse
-          import urllib.error
+          import requests
+          from pathlib import Path
 
-          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-          channel = "@radika1fa"
+          TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+          CHANNEL = "@radika1fa"
+          TWITCH = "https://www.twitch.tv/radika1fa"
+          STATE = Path("telegram_state.json")
+          PHOTO = Path("stream.jpg")
 
-          if not token:
-              raise SystemExit("Telegram token is missing")
+          state = {
+              "live": False,
+              "message_id": None,
+              "offline_checks": 0
+          }
 
-          def telegram(method, params=None):
-              url = "https://api.telegram.org/bot" + token + "/" + method
-              body = urllib.parse.urlencode(params or {}).encode()
+          if STATE.exists():
+              state.update(json.loads(STATE.read_text()))
+
+          def save():
+              STATE.write_text(
+                  json.dumps(state, indent=2)
+              )
+
+          def telegram(method, data, files=None):
               try:
-                  with urllib.request.urlopen(url, data=body, timeout=30) as r:
-                      result = json.load(r)
-              except urllib.error.HTTPError as e:
-                  raise SystemExit("Telegram HTTP error: " + str(e.code))
-              except Exception as e:
-                  raise SystemExit("Connection error: " + type(e).__name__)
+                  r = requests.post(
+                      f"https://api.telegram.org/bot{TOKEN}/{method}",
+                      data=data,
+                      files=files,
+                      timeout=30
+                  )
+                  result = r.json()
+              except Exception:
+                  raise SystemExit("Telegram connection error")
 
               if not result.get("ok"):
-                  raise SystemExit("Telegram API rejected request")
+                  raise SystemExit(
+                      "Telegram API error: " +
+                      str(result.get("error_code"))
+                  )
 
               return result["result"]
 
-          bot = telegram("getMe")
-          print("Telegram bot: @" + bot["username"])
+          def keyboard(text):
+              return json.dumps({
+                  "inline_keyboard": [[
+                      {"text": text, "url": TWITCH}
+                  ]]
+              }, ensure_ascii=False)
 
-          chat = telegram("getChat", {"chat_id": channel})
-          print("Channel:", chat["title"])
-
-          member = telegram("getChatMember", {
-              "chat_id": channel,
-              "user_id": bot["id"]
-          })
-
-          print("Bot status:", member["status"])
-          print("Can publish:", member.get("can_post_messages", False))
-
-          if member["status"] != "administrator":
-              raise SystemExit("Bot must be an administrator")
-
-          if not member.get("can_post_messages", False):
-              raise SystemExit("Bot cannot publish messages")
-
-          print("Telegram API: OK")
-
-          with urllib.request.urlopen(
+          r = requests.get(
               "https://decapi.me/twitch/uptime/radika1fa",
               timeout=30
-          ) as r:
-              print("Twitch status:", r.read().decode().strip())
+          )
+          r.raise_for_status()
+          status = r.text.strip().lower()
 
-          print("TEST COMPLETE. No posts published.")
+          print("Twitch status:", status)
+
+          if "offline" in status:
+              live = False
+          elif re.fullmatch(
+              r"\d+\s+(?:days?|hours?|minutes?|seconds?)"
+              r"(?:,\s*\d+\s+(?:days?|hours?|minutes?|seconds?))*",
+              status
+          ):
+              live = True
+          else:
+              raise SystemExit("Unknown Twitch status. No action.")
+
+          if live:
+              state["offline_checks"] = 0
+
+              if not state["live"]:
+                  if not PHOTO.exists():
+                      raise SystemExit("Missing stream.jpg")
+
+                  caption = (
+                      "<b>Ну что, погнали? 😈</b>\n\n"
+                      "Уже в эфире, залетай!"
+                  )
+
+                  with PHOTO.open("rb") as photo:
+                      msg = telegram(
+                          "sendPhoto",
+                          {
+                              "chat_id": CHANNEL,
+                              "caption": caption,
+                              "parse_mode": "HTML",
+                              "reply_markup": keyboard(
+                                  "💜 Залететь на Twitch"
+                              )
+                          },
+                          {"photo": photo}
+                      )
+
+                  state["live"] = True
+                  state["message_id"] = msg["message_id"]
+                  print("Stream announcement published")
+              else:
+                  print("Already announced. No duplicate.")
+
+          elif state["live"]:
+              state["offline_checks"] += 1
+
+              if state["offline_checks"] >= 2:
+                  telegram(
+                      "editMessageCaption",
+                      {
+                          "chat_id": CHANNEL,
+                          "message_id": state["message_id"],
+                          "caption": (
+                              "<b>⚫ Стрим завершён!</b>\n\n"
+                              "Спасибо, что были со мной 💜"
+                          ),
+                          "parse_mode": "HTML",
+                          "reply_markup": keyboard(
+                              "Смотреть Twitch"
+                          )
+                      }
+                  )
+
+                  state["live"] = False
+                  state["message_id"] = None
+                  state["offline_checks"] = 0
+                  print("Stream finished. Post updated.")
+              else:
+                  print("Waiting for offline confirmation")
+
+          else:
+              print("Channel offline. No action.")
+
+          save()
           PY
+
+      - name: Save notification state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add telegram_state.json
+
+          if git diff --cached --quiet; then
+            echo "No state changes"
+          else
+            git commit -m "Update Telegram stream state"
+            git push
+          fi
