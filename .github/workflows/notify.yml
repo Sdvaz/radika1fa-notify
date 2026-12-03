@@ -1,0 +1,65 @@
+
+name: RADIKA1FA Stream Notify
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Test Twitch and VK API
+        env:
+          VK_API_TOKEN: ${{ secrets.VK_API_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.parse
+
+          channel = "radika1fa"
+          list_id = 1035766
+          token = os.environ["VK_API_TOKEN"]
+
+          twitch_url = (
+              "https://decapi.me/twitch/uptime/" + channel
+          )
+
+          with urllib.request.urlopen(twitch_url, timeout=30) as r:
+              status = r.read().decode().strip()
+
+          print("Twitch status:", status)
+
+          vk_url = (
+              "https://broadcast.vkforms.ru/api/v2/list/?"
+              + urllib.parse.urlencode({"token": token})
+          )
+
+          try:
+              with urllib.request.urlopen(vk_url, timeout=30) as r:
+                  data = json.load(r)
+          except Exception:
+              raise SystemExit("VK API connection failed")
+
+          if "error" in data:
+              raise SystemExit("VK API rejected the request")
+
+          lists = data["response"]["lists"]
+          target = next(
+              (x for x in lists if x["id"] == list_id),
+              None
+          )
+
+          if target is None:
+              raise SystemExit("Mailing list not found")
+
+          print("VK API: OK")
+          print("List ID:", target["id"])
+          print("Subscribers:", target["count"])
+          print("TEST COMPLETE. No messages sent.")
+          PY
