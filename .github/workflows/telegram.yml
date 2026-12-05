@@ -2,7 +2,7 @@ name: RADIKA1FA Telegram Notify
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '2-57/5 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,7 @@ jobs:
           import os
           import re
           import json
+          import time
           import requests
           from pathlib import Path
 
@@ -39,46 +40,15 @@ jobs:
           TWITCH = "https://www.twitch.tv/radika1fa"
           STATE = Path("telegram_state.json")
           PHOTO = Path("stream.jpg")
-          END_PHOTO = Path("stream_end.jpg")
 
           state = {
               "live": False,
-              "message_id": None,
-              "offline_checks": 0
+              "stream_start": None,
+              "message_id": None
           }
 
           if STATE.exists():
               state.update(json.loads(STATE.read_text()))
-
-          def save():
-              STATE.write_text(json.dumps(state, indent=2))
-
-          def telegram(method, data, files=None):
-              try:
-                  r = requests.post(
-                      f"https://api.telegram.org/bot{TOKEN}/{method}",
-                      data=data,
-                      files=files,
-                      timeout=30
-                  )
-                  result = r.json()
-              except Exception:
-                  raise SystemExit("Telegram connection error")
-
-              if not result.get("ok"):
-                  raise SystemExit(
-                      "Telegram API error: " +
-                      str(result.get("error_code"))
-                  )
-
-              return result["result"]
-
-          def keyboard(text):
-              return json.dumps({
-                  "inline_keyboard": [[
-                      {"text": text, "url": TWITCH}
-                  ]]
-              }, ensure_ascii=False)
 
           r = requests.get(
               "https://decapi.me/twitch/uptime/radika1fa",
@@ -89,93 +59,93 @@ jobs:
 
           print("Twitch status:", status)
 
-          if "offline" in status:
-              live = False
+          if status == "radika1fa is offline":
+              state["live"] = False
+              state["stream_start"] = None
+              state["message_id"] = None
+              print("Channel offline. State reset.")
+
           elif re.fullmatch(
               r"\d+\s+(?:days?|hours?|minutes?|seconds?)"
               r"(?:,\s*\d+\s+(?:days?|hours?|minutes?|seconds?))*",
               status
           ):
-              live = True
-          else:
-              raise SystemExit("Unknown Twitch status. No action.")
+              units = {
+                  "day": 86400,
+                  "hour": 3600,
+                  "minute": 60,
+                  "second": 1
+              }
 
-          if live:
-              state["offline_checks"] = 0
-
-              if not state["live"]:
-                  if not PHOTO.exists():
-                      raise SystemExit("Missing stream.jpg")
-
-                  caption = (
-                      "<b>Ну что, погнали? 😈</b>\n\n"
-                      "Уже в эфире, залетай!"
+              uptime = sum(
+                  int(number) * units[unit.rstrip("s")]
+                  for number, unit in re.findall(
+                      r"(\d+)\s+(\w+)", status
                   )
+              )
+
+              stream_start = int(time.time()) - uptime
+              previous_start = state.get("stream_start")
+
+              new_stream = not state["live"]
+
+              if previous_start is not None:
+                  if abs(stream_start - previous_start) > 180:
+                      new_stream = True
+              elif state["live"]:
+                  print("Migrating previous stream state")
+
+              if new_stream:
+                  keyboard = json.dumps({
+                      "inline_keyboard": [[
+                          {
+                              "text": "💜 Залететь на Twitch",
+                              "url": TWITCH
+                          }
+                      ]]
+                  }, ensure_ascii=False)
 
                   with PHOTO.open("rb") as photo:
-                      msg = telegram(
-                          "sendPhoto",
-                          {
-                              "chat_id": CHANNEL,
-                              "caption": caption,
-                              "parse_mode": "HTML",
-                              "reply_markup": keyboard(
-                                  "💜 Залететь на Twitch"
-                              )
-                          },
-                          {"photo": photo}
+                      try:
+                          response = requests.post(
+                              f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+                              data={
+                                  "chat_id": CHANNEL,
+                                  "caption": (
+                                      "<b>Ну что, погнали? 😈</b>\n\n"
+                                      "Уже в эфире, залетай!"
+                                  ),
+                                  "parse_mode": "HTML",
+                                  "reply_markup": keyboard
+                              },
+                              files={"photo": photo},
+                              timeout=30
+                          )
+                          result = response.json()
+                      except Exception:
+                          raise SystemExit("Telegram connection error")
+
+                  if not result.get("ok"):
+                      raise SystemExit(
+                          "Telegram error: " +
+                          str(result.get("description"))
                       )
 
-                  state["live"] = True
-                  state["message_id"] = msg["message_id"]
-                  print("Stream announcement published")
+                  state["message_id"] = result["result"]["message_id"]
+                  print("New stream announcement published")
 
               else:
                   print("Already announced. No duplicate.")
 
-          elif state["live"]:
-              state["offline_checks"] += 1
+              state["live"] = True
 
-              if state["offline_checks"] >= 2:
-
-                  if not END_PHOTO.exists():
-                      raise SystemExit("Missing stream_end.jpg")
-
-                  with END_PHOTO.open("rb") as photo:
-                      telegram(
-                          "editMessageMedia",
-                          {
-                              "chat_id": CHANNEL,
-                              "message_id": state["message_id"],
-                              "media": json.dumps({
-                                  "type": "photo",
-                                  "media": "attach://photo",
-                                  "caption": (
-                                      "<b>⚫ Стрим завершён!</b>\n\n"
-                                      "Спасибо, что были со мной 💜"
-                                  ),
-                                  "parse_mode": "HTML"
-                              }, ensure_ascii=False),
-                              "reply_markup": keyboard(
-                                  "💜 Смотреть Twitch"
-                              )
-                          },
-                          {"photo": photo}
-                      )
-
-                  state["live"] = False
-                  state["message_id"] = None
-                  state["offline_checks"] = 0
-
-                  print("Stream finished. Photo and text updated.")
-
-              else:
-                  print("Waiting for offline confirmation")
+              if new_stream or previous_start is None:
+                  state["stream_start"] = stream_start
 
           else:
-              print("Channel offline. No action.")
+              raise SystemExit("Unknown Twitch status. No action.")
 
-          save()
+          STATE.write_text(json.dumps(state, indent=2))
           PY
 
       - name: Save notification state
