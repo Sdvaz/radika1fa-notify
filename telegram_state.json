@@ -1,5 +1,6 @@
 {
-  "live": true,
-  "message_id": 3257,
+  "live": false,
+  "stream_start": null,
+  "message_id": null,
   "offline_checks": 1
 }
