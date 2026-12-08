@@ -113,8 +113,8 @@ jobs:
                               data={
                                   "chat_id": CHANNEL,
                                   "caption": (
-                                      "<b>ЗДАРОВА! 🔥</b>\n\n"
-                                      "СТАРТУЕМ С САМОГО НАЧАЛА, ПЕРЕУЧИВАЕМСЯ на QWERTY"
+                                      "<b>Ну что, погнали? 😈</b>\n\n"
+                                      "Уже в эфире, залетай!"
                                   ),
                                   "parse_mode": "HTML",
                                   "reply_markup": keyboard
