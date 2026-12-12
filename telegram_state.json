@@ -1,6 +1,6 @@
 {
-  "live": true,
-  "stream_start": 1796981761,
-  "message_id": 3263,
+  "live": false,
+  "stream_start": null,
+  "message_id": null,
   "offline_checks": 1
 }
